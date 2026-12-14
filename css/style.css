@@ -4,6 +4,8 @@
 
 /* --- Переменные --- */
 
+[hidden] { display: none !important; }
+
 :root {
   /* Акценты */
   --accent: #D96B27;

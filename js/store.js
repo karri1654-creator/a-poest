@@ -2,39 +2,58 @@
   "use strict";
 
   var API_URL = "/api/db";
-  // При открытии файла напрямую (/api/db недоступен) не делаем бесполезные
-  // запросы — они только засорят консоль ошибками CORS/404.
+  var LS_KEY = "apoest_db_backup";
+  // file:// has no backend; http(s) may be served by Python backend or by Live Server.
   var IS_FILE = !!(window.location && window.location.protocol === "file:");
+  var apiAvailable = false;
   var saveTimer = null;
   var saving = false;
   var pendingSave = false;
   var db = {};
 
-  function loadSync() {
-    if (IS_FILE) {
-      db = {};
-      return db;
-    }
+  function loadFromLocal() {
     try {
-      var xhr = new XMLHttpRequest();
-      xhr.open("GET", API_URL, false); // sync: ensures DB is ready before app scripts run
-      xhr.setRequestHeader("Accept", "application/json");
-      xhr.send(null);
-      if (xhr.status >= 200 && xhr.status < 300) {
-        var parsed = JSON.parse(xhr.responseText);
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          db = parsed;
-          return db;
-        }
-      }
-    } catch (e) {
-      // fall through to fallback
-    }
-    // Fallback: keep empty object; app seed logic can populate it.
-    db = db && typeof db === "object" ? db : {};
-    return db;
+      var raw = window.localStorage && window.localStorage.getItem(LS_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    } catch (e) {}
+    return null;
   }
 
+  function saveToLocal() {
+    try {
+      if (window.localStorage) window.localStorage.setItem(LS_KEY, JSON.stringify(db));
+    } catch (e) {}
+  }
+
+  function loadSync() {
+    if (!IS_FILE) {
+      try {
+        var xhr = new XMLHttpRequest();
+        xhr.open("GET", API_URL, false); // sync: ensures DB is ready before app scripts run
+        xhr.setRequestHeader("Accept", "application/json");
+        xhr.send(null);
+        if (xhr.status >= 200 && xhr.status < 300) {
+          var parsed = JSON.parse(xhr.responseText);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            db = parsed;
+            apiAvailable = true;
+            saveToLocal();
+            return db;
+          }
+        }
+      } catch (e) {
+        // fall through to local fallback
+      }
+    }
+
+    // Fallback for Live Server / file:// / unavailable backend: use localStorage.
+    var local = loadFromLocal();
+    db = local || {};
+    apiAvailable = false;
+    return db;
+  }
   function scheduleSave() {
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(flushSave, 150);
@@ -42,7 +61,8 @@
 
   function flushSave() {
     saveTimer = null;
-    if (IS_FILE) return;
+    saveToLocal();
+    if (!apiAvailable) return;
     if (saving) {
       pendingSave = true;
       return;
@@ -63,7 +83,7 @@
       cache: "no-store",
       keepalive: true
     }).catch(function () {
-      // ignore network errors; next write will retry
+      // ignore network errors; local backup already saved
     }).finally(function () {
       saving = false;
       if (pendingSave) {
@@ -74,12 +94,12 @@
   }
 
   function saveNow() {
-    if (IS_FILE) return false;
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = null;
     }
-    // Use sync XHR for guaranteed persistence on critical moments (unload/reset)
+    saveToLocal();
+    if (!apiAvailable) return true;
     try {
       var xhr = new XMLHttpRequest();
       xhr.open("POST", API_URL, false);
@@ -184,7 +204,7 @@
   }
 
   function poll() {
-    if (IS_FILE) return;
+    if (!apiAvailable) return;
     if (saving || saveTimer) return; // don't stomp local in-flight writes
     try {
       fetch(API_URL, { cache: "no-store", headers: { "Accept": "application/json" } })
@@ -196,6 +216,7 @@
           var changed = computeChangedKeys(next);
           db = next;
           lastSnapshot = nextSnap;
+          saveToLocal();
           if (changed.length) {
             try {
               window.dispatchEvent(new CustomEvent("apoest:db-change", { detail: { keys: changed } }));

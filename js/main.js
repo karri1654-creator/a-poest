@@ -2940,22 +2940,6 @@ document.addEventListener('click', function (e) {
       const value = String(el("adminDishImg")?.value || "").trim();
       if (preview && value) preview.src = displayImage(value);
     });
-
-    el("adminResetData")?.addEventListener("click", () => {
-      if (!window.confirm("Сбросить все данные сайта и вернуть демо-набор?")) return;
-      // Сброс демо-данных: очищаем db.json и перезагружаем — ensureSeedData восстановит данные.
-      if (window.ApoestStore) {
-        var snapshot = window.ApoestStore.snapshot();
-        Object.keys(snapshot || {}).forEach(function (key) {
-          if (key.indexOf("apoest_") === 0) window.ApoestStore.remove(key);
-        });
-        window.ApoestStore.saveNow();
-      } else {
-        Object.values(KEYS).forEach(function (key) { removeKey(key); });
-      }
-      clearSessionMirror();
-      window.location.reload();
-    });
   }
 
   if (isAdmin) initAdmin();
